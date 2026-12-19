@@ -3,6 +3,7 @@ import streamlit as st
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.patches import Arc
 
 st.set_page_config(
     page_title="中點法物體運動模擬",
@@ -39,7 +40,7 @@ def midpoint_method(v0, angle, y0, g, k, h, t_max):
     while t < t_max:
         dt = min(h, t_max - t)
 
-        # 顯式中點法：計算中點斜率並更新狀態
+        # 顯式中點法計算
         K1 = derivative(t, Y, g, k)
         Y_mid = Y + (dt / 2) * K1
         K2 = derivative(t + dt / 2, Y_mid, g, k)
@@ -112,6 +113,146 @@ def run_simulation(v0, angle, y0, g, k, h, t_max):
     return times, numerical, exact, error
 
 
+def plot_physics_diagram(v0, angle, y0, g, k, times, numerical):
+    angle_rad = np.radians(angle)
+
+    vx0 = v0 * np.cos(angle_rad)
+    vy0 = v0 * np.sin(angle_rad)
+
+    fig, ax = plt.subplots(figsize=(10, 5.5))
+
+    ax.plot(
+        numerical[:, 0],
+        numerical[:, 1],
+        linewidth=2,
+        label="Projectile Trajectory"
+    )
+
+    ax.scatter(
+        [0],
+        [y0],
+        s=100,
+        zorder=5,
+        label="Projectile"
+    )
+
+    vector_scale = max(v0, 1) * 0.35
+
+    ax.annotate(
+        "",
+        xy=(vx0 * vector_scale / v0,
+            y0 + vy0 * vector_scale / v0),
+        xytext=(0, y0),
+        arrowprops=dict(arrowstyle="->", linewidth=2)
+    )
+
+    ax.text(
+        vx0 * vector_scale / v0 * 0.55,
+        y0 + vy0 * vector_scale / v0 * 0.65,
+        r"$v_0$",
+        fontsize=13
+    )
+
+    ax.annotate(
+        "",
+        xy=(vx0 * vector_scale / v0, y0),
+        xytext=(0, y0),
+        arrowprops=dict(arrowstyle="->", linewidth=1.8)
+    )
+
+    ax.text(
+        vx0 * vector_scale / v0 * 0.55,
+        y0 + 0.35,
+        r"$v_x$",
+        fontsize=12
+    )
+
+    ax.annotate(
+        "",
+        xy=(vx0 * vector_scale / v0,
+            y0 + vy0 * vector_scale / v0),
+        xytext=(vx0 * vector_scale / v0, y0),
+        arrowprops=dict(arrowstyle="->", linewidth=1.8)
+    )
+
+    ax.text(
+        vx0 * vector_scale / v0 + 0.25,
+        y0 + vy0 * vector_scale / v0 * 0.55,
+        r"$v_y$",
+        fontsize=12
+    )
+
+    arc_radius = max(v0 * 0.13, 0.5)
+
+    arc = Arc(
+        (0, y0),
+        arc_radius * 2,
+        arc_radius * 2,
+        angle=0,
+        theta1=0,
+        theta2=angle,
+        linewidth=1.5
+    )
+
+    ax.add_patch(arc)
+
+    ax.text(
+        arc_radius * 0.85,
+        y0 + arc_radius * 0.2,
+        r"$\theta$",
+        fontsize=13
+    )
+
+    gravity_index = len(numerical) // 2
+    gravity_x = numerical[gravity_index, 0]
+    gravity_y = numerical[gravity_index, 1]
+
+    gravity_length = max(
+        np.max(numerical[:, 1]) * 0.18,
+        1.0
+    )
+
+    ax.annotate(
+        "",
+        xy=(gravity_x, gravity_y - gravity_length),
+        xytext=(gravity_x, gravity_y),
+        arrowprops=dict(arrowstyle="->", linewidth=2)
+    )
+
+    ax.text(
+        gravity_x + 0.3,
+        gravity_y - gravity_length / 2,
+        r"$g$",
+        fontsize=13
+    )
+
+    x_range = max(np.max(numerical[:, 0]), 1)
+    y_range = max(np.max(numerical[:, 1]) - y0, 1)
+
+    ax.set_xlim(
+        min(-x_range * 0.08, -1),
+        x_range * 1.12
+    )
+
+    ax.set_ylim(
+        min(-y_range * 0.25, -1),
+        max(np.max(numerical[:, 1]) * 1.3, y0 + 1)
+    )
+
+    ax.set_xlabel("Horizontal Position x (m)")
+    ax.set_ylabel("Vertical Position y (m)")
+    ax.set_title("Projectile Motion: Physics Diagram")
+
+    ax.axhline(0, linewidth=0.8)
+    ax.axvline(0, linewidth=0.8)
+
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    ax.set_aspect("equal", adjustable="datalim")
+
+    return fig
+
+
 st.sidebar.header("模擬參數設定")
 
 v0 = st.sidebar.number_input(
@@ -175,15 +316,22 @@ run = st.sidebar.button("開始模擬", type="primary")
 
 if run:
 
-    if h <= 0:
-        st.error("計算步長必須大於 0。")
-        st.stop()
-
     times, numerical, exact, error = run_simulation(
         v0, angle, y0, g, k, h, t_max
     )
 
-    st.header("一、模擬結果")
+    st.header("一、物理情境示意圖")
+
+    fig0 = plot_physics_diagram(
+        v0, angle, y0, g, k, times, numerical
+    )
+
+    st.pyplot(fig0)
+    plt.close(fig0)
+
+    st.divider()
+
+    st.header("二、模擬結果")
 
     col1, col2, col3 = st.columns(3)
 
@@ -193,7 +341,7 @@ if run:
 
     st.divider()
 
-    st.subheader("二、物體運動軌跡比較")
+    st.subheader("三、物體運動軌跡比較")
 
     fig1, ax1 = plt.subplots(figsize=(9, 5))
 
@@ -224,7 +372,7 @@ if run:
 
     st.divider()
 
-    st.subheader("三、位置誤差分析")
+    st.subheader("四、位置誤差分析")
 
     fig2, ax2 = plt.subplots(figsize=(9, 5))
 
@@ -247,13 +395,13 @@ if run:
 
     st.divider()
 
-    st.subheader("四、不同步長的誤差比較")
+    st.subheader("五、不同步長的誤差比較")
 
     step_sizes = [h, h / 2, h / 4, h / 8]
     error_values = []
 
     for step in step_sizes:
-        t_temp, n_temp, e_temp, err_temp = run_simulation(
+        _, _, _, err_temp = run_simulation(
             v0, angle, y0, g, k, step, t_max
         )
 
@@ -298,7 +446,7 @@ if run:
 
     st.divider()
 
-    st.subheader("五、速度變化分析")
+    st.subheader("六、速度變化分析")
 
     fig4, ax4 = plt.subplots(figsize=(9, 5))
 
@@ -325,7 +473,7 @@ if run:
 
     st.divider()
 
-    st.subheader("六、數值結果資料")
+    st.subheader("七、數值結果資料")
 
     result_table = pd.DataFrame({
         "時間 (s)": times,
@@ -347,10 +495,10 @@ else:
     st.markdown("""
     ### 程式功能
 
-    1. 使用顯式中點法計算物體運動。
-    2. 使用解析解進行數值驗證。
-    3. 比較兩種方法的運動軌跡。
-    4. 分析位置誤差隨時間的變化。
-    5. 比較不同步長下的最大位置誤差。
+    1. 顯示物體拋射物理情境。
+    2. 使用顯式中點法計算物體運動。
+    3. 使用解析解進行數值驗證。
+    4. 比較兩種方法的運動軌跡。
+    5. 分析位置誤差及步長影響。
     6. 顯示速度變化與計算結果。
     """)
