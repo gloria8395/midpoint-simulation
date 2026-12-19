@@ -229,7 +229,6 @@ def plot_physics_diagram(v0, angle, y0, g, k, end_height, result):
 
     origin = (0, y0)
 
-    # 初速度、水平速度與垂直速度均由初始位置出發
     ax.annotate(
         "",
         xy=(
@@ -295,7 +294,6 @@ def plot_physics_diagram(v0, angle, y0, g, k, end_height, result):
         fontsize=12
     )
 
-    # 重力箭頭由初始位置向下
     gravity_length = max(
         (np.max(numerical[:, 1]) - end_height) * 0.18,
         0.8
@@ -320,7 +318,6 @@ def plot_physics_diagram(v0, angle, y0, g, k, end_height, result):
         fontsize=13
     )
 
-    # 空氣阻力由初始位置出發，方向與初速度相反
     if k > 0:
         drag_length = vector_length * 0.4
         drag_x = -np.cos(np.radians(angle)) * drag_length
@@ -370,7 +367,7 @@ def plot_physics_diagram(v0, angle, y0, g, k, end_height, result):
     return fig
 
 
-def show_model_and_method(g, k):
+def show_model(g, k):
     st.header("一、物理模型與數學原理")
 
     st.markdown(
@@ -435,6 +432,8 @@ def show_model_and_method(g, k):
             r"v_x(t)=v_{x0},\quad v_y(t)=v_{y0}-gt"
         )
 
+
+def show_midpoint_method():
     st.header("二、顯式中點法")
 
     st.markdown(
@@ -450,7 +449,6 @@ def show_model_and_method(g, k):
     st.caption(
         "此方法為二階 Runge–Kutta 方法，理論全域誤差階數為 O(h²)。"
     )
-
 
 def build_iteration_table(v0, angle, y0, g, k, h, count=5):
     Y = np.array([
@@ -554,8 +552,30 @@ t_max = st.sidebar.number_input(
 
 run = st.sidebar.button("開始模擬", type="primary")
 
-show_model_and_method(g, k)
+page_tabs = st.tabs([
+    "一、物理模型",
+    "二、顯式中點法",
+    "三、物理情境模擬",
+    "四、軌跡比較",
+    "五、速度與位置",
+    "六、誤差分析",
+    "七、收斂性分析",
+    "八、數值迭代",
+    "九、數值結果"
+])
 
+with page_tabs[0]:
+    show_model(g, k)
+
+with page_tabs[1]:
+    show_midpoint_method()
+
+if not run:
+    with page_tabs[2]:
+        st.subheader("網頁操作流程")
+        st.write("1. 在左側設定初始速度、發射角度及初始高度。")
+        st.write("2. 設定終點高度、重力加速度、空氣阻力係數與計算步長。")
+        st.write("3. 按下左側「開始模擬」，即可查看物理情境、運動軌跡及數值分析結果。")
 
 if run:
     try:
@@ -571,418 +591,422 @@ if run:
         velocity_error = result["velocity_error"]
         analytic_end = result["analytic_end"]
 
-        if numerical[-1, 1] > end_height:
-            st.warning(
-                "目前最大模擬時間不足以抵達設定終點，請增加最大模擬時間。"
+        with page_tabs[2]:
+            if numerical[-1, 1] > end_height:
+                st.warning(
+                    "目前最大模擬時間不足以抵達設定終點，請增加最大模擬時間。"
+                )
+
+            st.header("三、物理情境與運動模擬")
+
+            fig0 = plot_physics_diagram(
+                v0, angle, y0, g, k, end_height, result
             )
 
-        st.header("三、物理情境與運動模擬")
+            st.pyplot(fig0)
+            plt.close(fig0)
 
-        fig0 = plot_physics_diagram(
-            v0, angle, y0, g, k, end_height, result
-        )
-
-        st.pyplot(fig0)
-        plt.close(fig0)
-
-        st.caption(
-            "初速度、水平與垂直速度分量均由初始位置出發；"
-            "空氣阻力方向與物體瞬時速度相反。"
-        )
-
-        st.subheader("模擬結果摘要")
-
-        c1, c2, c3, c4 = st.columns(4)
-
-        c1.metric("中點法飛行時間", f"{times[-1]:.4f} s")
-        c2.metric("解析解終點時間", f"{analytic_end:.4f} s")
-        c3.metric("最高高度", f"{np.max(numerical[:, 1]):.4f} m")
-        c4.metric("最大位置誤差", f"{np.max(position_error):.6f} m")
-
-        st.header("四、物體運動軌跡比較")
-
-        dense_times = np.linspace(0, analytic_end, 1000)
-
-        dense_exact = analytical_solution(
-            dense_times, v0, angle, y0, g, k
-        )
-
-        fig1, ax1 = plt.subplots(figsize=(9, 5))
-
-        ax1.plot(
-            numerical[:, 0],
-            numerical[:, 1],
-            "o-",
-            markersize=3,
-            label="Midpoint Method"
-        )
-
-        ax1.plot(
-            dense_exact[:, 0],
-            dense_exact[:, 1],
-            "--",
-            linewidth=2,
-            label="Analytical Solution"
-        )
-
-        ax1.axhline(
-            end_height,
-            color="gray",
-            linestyle=":",
-            linewidth=1,
-            label="End Height"
-        )
-
-        ax1.set_xlabel("Horizontal Position x (m)")
-        ax1.set_ylabel("Vertical Position y (m)")
-        ax1.set_title("Trajectory Comparison")
-        ax1.legend()
-        ax1.grid(True, alpha=0.3)
-
-        st.pyplot(fig1)
-        plt.close(fig1)
-
-        st.header("五、速度與位置隨時間變化")
-
-        tab_v, tab_x, tab_y = st.tabs([
-            "v-t 圖",
-            "x-t 圖",
-            "y-t 圖"
-        ])
-
-        with tab_v:
-            fig, ax = plt.subplots(figsize=(9, 4.5))
-
-            ax.plot(
-                times,
-                numerical[:, 2],
-                "o-",
-                markersize=3,
-                label="Numerical vx"
+            st.caption(
+                "初速度、水平與垂直速度分量均由初始位置出發；"
+                "空氣阻力方向與物體瞬時速度相反。"
             )
 
-            ax.plot(
-                times,
-                numerical[:, 3],
-                "o-",
-                markersize=3,
-                label="Numerical vy"
+            st.subheader("模擬結果摘要")
+
+            c1, c2, c3, c4 = st.columns(4)
+
+            c1.metric("中點法飛行時間", f"{times[-1]:.4f} s")
+            c2.metric("解析解終點時間", f"{analytic_end:.4f} s")
+            c3.metric("最高高度", f"{np.max(numerical[:, 1]):.4f} m")
+            c4.metric("最大位置誤差", f"{np.max(position_error):.6f} m")
+
+        with page_tabs[3]:
+            st.header("四、物體運動軌跡比較")
+
+            dense_times = np.linspace(0, analytic_end, 1000)
+
+            dense_exact = analytical_solution(
+                dense_times, v0, angle, y0, g, k
             )
 
-            ax.plot(
-                dense_times,
-                dense_exact[:, 2],
-                "--",
-                label="Analytical vx"
-            )
+            fig1, ax1 = plt.subplots(figsize=(9, 5))
 
-            ax.plot(
-                dense_times,
-                dense_exact[:, 3],
-                "--",
-                label="Analytical vy"
-            )
-
-            ax.set_xlabel("Time (s)")
-            ax.set_ylabel("Velocity (m/s)")
-            ax.set_title("Velocity vs Time")
-            ax.legend()
-            ax.grid(True, alpha=0.3)
-
-            st.pyplot(fig)
-            plt.close(fig)
-
-        with tab_x:
-            fig, ax = plt.subplots(figsize=(9, 4.5))
-
-            ax.plot(
-                times,
+            ax1.plot(
                 numerical[:, 0],
-                "o-",
-                markersize=3,
-                label="Midpoint Method"
-            )
-
-            ax.plot(
-                dense_times,
-                dense_exact[:, 0],
-                "--",
-                label="Analytical Solution"
-            )
-
-            ax.set_xlabel("Time (s)")
-            ax.set_ylabel("Horizontal Position x (m)")
-            ax.set_title("Horizontal Position vs Time")
-            ax.legend()
-            ax.grid(True, alpha=0.3)
-
-            st.pyplot(fig)
-            plt.close(fig)
-
-        with tab_y:
-            fig, ax = plt.subplots(figsize=(9, 4.5))
-
-            ax.plot(
-                times,
                 numerical[:, 1],
                 "o-",
                 markersize=3,
                 label="Midpoint Method"
             )
 
-            ax.plot(
-                dense_times,
+            ax1.plot(
+                dense_exact[:, 0],
                 dense_exact[:, 1],
                 "--",
+                linewidth=2,
                 label="Analytical Solution"
             )
 
-            ax.axhline(
+            ax1.axhline(
                 end_height,
                 color="gray",
                 linestyle=":",
+                linewidth=1,
                 label="End Height"
             )
 
-            ax.set_xlabel("Time (s)")
-            ax.set_ylabel("Vertical Position y (m)")
-            ax.set_title("Vertical Position vs Time")
-            ax.legend()
-            ax.grid(True, alpha=0.3)
+            ax1.set_xlabel("Horizontal Position x (m)")
+            ax1.set_ylabel("Vertical Position y (m)")
+            ax1.set_title("Trajectory Comparison")
+            ax1.legend()
+            ax1.grid(True, alpha=0.3)
 
-            st.pyplot(fig)
-            plt.close(fig)
+            st.pyplot(fig1)
+            plt.close(fig1)
 
-        st.header("六、誤差指標與分析")
+        with page_tabs[4]:
+            st.header("五、速度與位置隨時間變化")
 
-        mae = np.mean(position_error)
-        rmse = np.sqrt(np.mean(position_error**2))
-        max_error = np.max(position_error)
+            sub_tab_v, sub_tab_x, sub_tab_y = st.tabs([
+                "v-t 圖",
+                "x-t 圖",
+                "y-t 圖"
+            ])
 
-        valid_relative = result["relative_error"][
-            np.isfinite(result["relative_error"])
-        ]
+            with sub_tab_v:
+                fig, ax = plt.subplots(figsize=(9, 4.5))
 
-        mean_relative = (
-            np.mean(valid_relative) * 100
-            if len(valid_relative)
-            else np.nan
-        )
-
-        max_relative = (
-            np.max(valid_relative) * 100
-            if len(valid_relative)
-            else np.nan
-        )
-
-        e1, e2, e3, e4 = st.columns(4)
-
-        e1.metric("最大位置誤差", f"{max_error:.6e} m")
-        e2.metric("MAE", f"{mae:.6e} m")
-        e3.metric("RMSE", f"{rmse:.6e} m")
-
-        e4.metric(
-            "平均相對誤差",
-            f"{mean_relative:.6f}%"
-            if np.isfinite(mean_relative)
-            else "無法計算"
-        )
-
-        st.caption(
-            f"最大相對誤差：{max_relative:.6f}%"
-            if np.isfinite(max_relative)
-            else "最大相對誤差：無法計算"
-        )
-
-        fig2, ax2 = plt.subplots(figsize=(9, 4.5))
-
-        ax2.plot(
-            times,
-            position_error,
-            "o-",
-            markersize=3,
-            label="Position Error"
-        )
-
-        ax2.plot(
-            times,
-            result["x_error"],
-            "--",
-            label="X Error"
-        )
-
-        ax2.plot(
-            times,
-            result["y_error"],
-            "--",
-            label="Y Error"
-        )
-
-        ax2.set_xlabel("Time (s)")
-        ax2.set_ylabel("Absolute Error (m)")
-        ax2.set_title("Position Error vs Time")
-        ax2.legend()
-        ax2.grid(True, alpha=0.3)
-
-        st.pyplot(fig2)
-        plt.close(fig2)
-
-        fig3, ax3 = plt.subplots(figsize=(9, 4.5))
-
-        ax3.plot(
-            times,
-            velocity_error,
-            "o-",
-            markersize=3,
-            label="Velocity Error"
-        )
-
-        ax3.set_xlabel("Time (s)")
-        ax3.set_ylabel("Velocity Error (m/s)")
-        ax3.set_title("Velocity Error vs Time")
-        ax3.legend()
-        ax3.grid(True, alpha=0.3)
-
-        st.pyplot(fig3)
-        plt.close(fig3)
-
-        st.header("七、收斂性分析")
-
-        step_sizes = [h, h / 2, h / 4, h / 8]
-        convergence_errors = []
-
-        comparison_end = analytic_end * 0.9
-        common_times = np.linspace(0, comparison_end, 1001)
-
-        exact_common = analytical_solution(
-            common_times, v0, angle, y0, g, k
-        )
-
-        for step in step_sizes:
-            t_step, y_step = midpoint_method(
-                v0,
-                angle,
-                y0,
-                g,
-                k,
-                step,
-                max(t_max, analytic_end * 1.2),
-                end_height
-            )
-
-            numerical_common = interpolate_states(
-                t_step, y_step, common_times
-            )
-
-            errors = np.hypot(
-                numerical_common[:, 0] - exact_common[:, 0],
-                numerical_common[:, 1] - exact_common[:, 1]
-            )
-
-            convergence_errors.append(np.max(errors))
-
-        convergence_errors = np.asarray(convergence_errors)
-
-        orders = [np.nan]
-
-        for i in range(len(convergence_errors) - 1):
-            if (
-                convergence_errors[i] > 0
-                and convergence_errors[i + 1] > 0
-            ):
-                orders.append(
-                    np.log(
-                        convergence_errors[i] /
-                        convergence_errors[i + 1]
-                    ) / np.log(2)
+                ax.plot(
+                    times,
+                    numerical[:, 2],
+                    "o-",
+                    markersize=3,
+                    label="Numerical vx"
                 )
-            else:
-                orders.append(np.nan)
 
-        fig4, ax4 = plt.subplots(figsize=(9, 4.5))
+                ax.plot(
+                    times,
+                    numerical[:, 3],
+                    "o-",
+                    markersize=3,
+                    label="Numerical vy"
+                )
 
-        ax4.plot(
-            step_sizes,
-            convergence_errors,
-            "o-",
-            linewidth=2,
-            markersize=7
-        )
+                ax.plot(
+                    dense_times,
+                    dense_exact[:, 2],
+                    "--",
+                    label="Analytical vx"
+                )
 
-        ax4.set_xscale("log")
-        ax4.set_yscale("log")
-        ax4.invert_xaxis()
-        ax4.set_xlabel("Step Size h (s)")
-        ax4.set_ylabel("Maximum Position Error (m)")
-        ax4.set_title("Step Size vs Maximum Position Error")
-        ax4.grid(True, which="both", alpha=0.3)
+                ax.plot(
+                    dense_times,
+                    dense_exact[:, 3],
+                    "--",
+                    label="Analytical vy"
+                )
 
-        st.pyplot(fig4)
-        plt.close(fig4)
+                ax.set_xlabel("Time (s)")
+                ax.set_ylabel("Velocity (m/s)")
+                ax.set_title("Velocity vs Time")
+                ax.legend()
+                ax.grid(True, alpha=0.3)
 
-        convergence_table = pd.DataFrame({
-            "步長 h (s)": step_sizes,
-            "最大位置誤差 (m)": convergence_errors,
-            "實驗收斂階數 p": orders,
-        })
+                st.pyplot(fig)
+                plt.close(fig)
 
-        st.dataframe(
-            convergence_table.style.format({
-                "步長 h (s)": "{:.6f}",
-                "最大位置誤差 (m)": "{:.8e}",
-                "實驗收斂階數 p": "{:.4f}",
-            }),
-            use_container_width=True
-        )
+            with sub_tab_x:
+                fig, ax = plt.subplots(figsize=(9, 4.5))
 
-        st.markdown(
-            "理論上顯式中點法為二階方法，當步長減半時，"
-            "誤差通常約縮小為原來的四分之一，"
-            "收斂階數 $p$ 接近 2。"
-        )
+                ax.plot(
+                    times,
+                    numerical[:, 0],
+                    "o-",
+                    markersize=3,
+                    label="Midpoint Method"
+                )
 
-        st.header("八、數值迭代過程")
+                ax.plot(
+                    dense_times,
+                    dense_exact[:, 0],
+                    "--",
+                    label="Analytical Solution"
+                )
 
-        st.dataframe(
-            build_iteration_table(v0, angle, y0, g, k, h),
-            use_container_width=True,
-            hide_index=True
-        )
+                ax.set_xlabel("Time (s)")
+                ax.set_ylabel("Horizontal Position x (m)")
+                ax.set_title("Horizontal Position vs Time")
+                ax.legend()
+                ax.grid(True, alpha=0.3)
 
-        st.header("九、數值結果資料")
+                st.pyplot(fig)
+                plt.close(fig)
 
-        result_table = pd.DataFrame({
-            "時間 (s)": times,
-            "中點法 X (m)": numerical[:, 0],
-            "中點法 Y (m)": numerical[:, 1],
-            "中點法 Vx (m/s)": numerical[:, 2],
-            "中點法 Vy (m/s)": numerical[:, 3],
-            "解析解 X (m)": exact[:, 0],
-            "解析解 Y (m)": exact[:, 1],
-            "解析解 Vx (m/s)": exact[:, 2],
-            "解析解 Vy (m/s)": exact[:, 3],
-            "位置誤差 (m)": position_error,
-            "速度誤差 (m/s)": velocity_error,
-            "相對位置誤差 (%)": result["relative_error"] * 100,
-        })
+            with sub_tab_y:
+                fig, ax = plt.subplots(figsize=(9, 4.5))
 
-        st.dataframe(
-            result_table.style.format("{:.6f}"),
-            use_container_width=True,
-            height=420
-        )
+                ax.plot(
+                    times,
+                    numerical[:, 1],
+                    "o-",
+                    markersize=3,
+                    label="Midpoint Method"
+                )
 
-        csv = result_table.to_csv(index=False).encode("utf-8-sig")
+                ax.plot(
+                    dense_times,
+                    dense_exact[:, 1],
+                    "--",
+                    label="Analytical Solution"
+                )
 
-        st.download_button(
-            "下載數值結果 CSV",
-            data=csv,
-            file_name="midpoint_simulation_results.csv",
-            mime="text/csv"
-        )
+                ax.axhline(
+                    end_height,
+                    color="gray",
+                    linestyle=":",
+                    label="End Height"
+                )
+
+                ax.set_xlabel("Time (s)")
+                ax.set_ylabel("Vertical Position y (m)")
+                ax.set_title("Vertical Position vs Time")
+                ax.legend()
+                ax.grid(True, alpha=0.3)
+
+                st.pyplot(fig)
+                plt.close(fig)
+
+        with page_tabs[5]:
+            st.header("六、誤差指標與分析")
+
+            mae = np.mean(position_error)
+            rmse = np.sqrt(np.mean(position_error**2))
+            max_error = np.max(position_error)
+
+            valid_relative = result["relative_error"][
+                np.isfinite(result["relative_error"])
+            ]
+
+            mean_relative = (
+                np.mean(valid_relative) * 100
+                if len(valid_relative)
+                else np.nan
+            )
+
+            max_relative = (
+                np.max(valid_relative) * 100
+                if len(valid_relative)
+                else np.nan
+            )
+
+            e1, e2, e3, e4 = st.columns(4)
+
+            e1.metric("最大位置誤差", f"{max_error:.6e} m")
+            e2.metric("MAE", f"{mae:.6e} m")
+            e3.metric("RMSE", f"{rmse:.6e} m")
+
+            e4.metric(
+                "平均相對誤差",
+                f"{mean_relative:.6f}%"
+                if np.isfinite(mean_relative)
+                else "無法計算"
+            )
+
+            st.caption(
+                f"最大相對誤差：{max_relative:.6f}%"
+                if np.isfinite(max_relative)
+                else "最大相對誤差：無法計算"
+            )
+
+            fig2, ax2 = plt.subplots(figsize=(9, 4.5))
+
+            ax2.plot(
+                times,
+                position_error,
+                "o-",
+                markersize=3,
+                label="Position Error"
+            )
+
+            ax2.plot(
+                times,
+                result["x_error"],
+                "--",
+                label="X Error"
+            )
+
+            ax2.plot(
+                times,
+                result["y_error"],
+                "--",
+                label="Y Error"
+            )
+
+            ax2.set_xlabel("Time (s)")
+            ax2.set_ylabel("Absolute Error (m)")
+            ax2.set_title("Position Error vs Time")
+            ax2.legend()
+            ax2.grid(True, alpha=0.3)
+
+            st.pyplot(fig2)
+            plt.close(fig2)
+
+            fig3, ax3 = plt.subplots(figsize=(9, 4.5))
+
+            ax3.plot(
+                times,
+                velocity_error,
+                "o-",
+                markersize=3,
+                label="Velocity Error"
+            )
+
+            ax3.set_xlabel("Time (s)")
+            ax3.set_ylabel("Velocity Error (m/s)")
+            ax3.set_title("Velocity Error vs Time")
+            ax3.legend()
+            ax3.grid(True, alpha=0.3)
+
+            st.pyplot(fig3)
+            plt.close(fig3)
+
+        with page_tabs[6]:
+            st.header("七、收斂性分析")
+
+            step_sizes = [h, h / 2, h / 4, h / 8]
+            convergence_errors = []
+
+            comparison_end = analytic_end * 0.9
+            common_times = np.linspace(0, comparison_end, 1001)
+
+            exact_common = analytical_solution(
+                common_times, v0, angle, y0, g, k
+            )
+
+            for step in step_sizes:
+                t_step, y_step = midpoint_method(
+                    v0,
+                    angle,
+                    y0,
+                    g,
+                    k,
+                    step,
+                    max(t_max, analytic_end * 1.2),
+                    end_height
+                )
+
+                numerical_common = interpolate_states(
+                    t_step, y_step, common_times
+                )
+
+                errors = np.hypot(
+                    numerical_common[:, 0] - exact_common[:, 0],
+                    numerical_common[:, 1] - exact_common[:, 1]
+                )
+
+                convergence_errors.append(np.max(errors))
+
+            convergence_errors = np.asarray(convergence_errors)
+
+            orders = [np.nan]
+
+            for i in range(len(convergence_errors) - 1):
+                if (
+                    convergence_errors[i] > 0
+                    and convergence_errors[i + 1] > 0
+                ):
+                    orders.append(
+                        np.log(
+                            convergence_errors[i] /
+                            convergence_errors[i + 1]
+                        ) / np.log(2)
+                    )
+                else:
+                    orders.append(np.nan)
+
+            fig4, ax4 = plt.subplots(figsize=(9, 4.5))
+
+            ax4.plot(
+                step_sizes,
+                convergence_errors,
+                "o-",
+                linewidth=2,
+                markersize=7
+            )
+
+            ax4.set_xscale("log")
+            ax4.set_yscale("log")
+            ax4.invert_xaxis()
+            ax4.set_xlabel("Step Size h (s)")
+            ax4.set_ylabel("Maximum Position Error (m)")
+            ax4.set_title("Step Size vs Maximum Position Error")
+            ax4.grid(True, which="both", alpha=0.3)
+
+            st.pyplot(fig4)
+            plt.close(fig4)
+
+            convergence_table = pd.DataFrame({
+                "步長 h (s)": step_sizes,
+                "最大位置誤差 (m)": convergence_errors,
+                "實驗收斂階數 p": orders,
+            })
+
+            st.dataframe(
+                convergence_table.style.format({
+                    "步長 h (s)": "{:.6f}",
+                    "最大位置誤差 (m)": "{:.8e}",
+                    "實驗收斂階數 p": "{:.4f}",
+                }),
+                use_container_width=True
+            )
+
+            st.markdown(
+                "理論上顯式中點法為二階方法，當步長減半時，"
+                "誤差通常約縮小為原來的四分之一，"
+                "收斂階數 $p$ 接近 2。"
+            )
+
+        with page_tabs[7]:
+            st.header("八、數值迭代過程")
+
+            st.dataframe(
+                build_iteration_table(v0, angle, y0, g, k, h),
+                use_container_width=True,
+                hide_index=True
+            )
+
+        with page_tabs[8]:
+            st.header("九、數值結果資料")
+
+            result_table = pd.DataFrame({
+                "時間 (s)": times,
+                "中點法 X (m)": numerical[:, 0],
+                "中點法 Y (m)": numerical[:, 1],
+                "中點法 Vx (m/s)": numerical[:, 2],
+                "中點法 Vy (m/s)": numerical[:, 3],
+                "解析解 X (m)": exact[:, 0],
+                "解析解 Y (m)": exact[:, 1],
+                "解析解 Vx (m/s)": exact[:, 2],
+                "解析解 Vy (m/s)": exact[:, 3],
+                "位置誤差 (m)": position_error,
+                "速度誤差 (m/s)": velocity_error,
+                "相對位置誤差 (%)": result["relative_error"] * 100,
+            })
+
+            st.dataframe(
+                result_table.style.format("{:.6f}"),
+                use_container_width=True,
+                height=420
+            )
+
+            csv = result_table.to_csv(index=False).encode("utf-8-sig")
+
+            st.download_button(
+                "下載數值結果 CSV",
+                data=csv,
+                file_name="midpoint_simulation_results.csv",
+                mime="text/csv"
+            )
 
     except ValueError as error:
         st.error(str(error))
-
-else:
-    st.info("請在左側設定模擬參數，再按下「開始模擬」。")
