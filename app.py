@@ -1,1012 +1,831 @@
-import streamlit as st
+import io
+import math
+import os
+
+import matplotlib.font_manager as fm
+import matplotlib.pyplot as plt
+import matplotlib.ticker as ticker
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-from matplotlib.patches import Arc
+import streamlit as st
+from PIL import Image
 
-st.set_page_config(page_title="中點法物體運動模擬", layout="wide")
+st.set_page_config(
+    page_title="中點法－影像平滑",
+    layout="wide"
+)
 
-st.title("中點法：物體運動與軌跡模擬")
-st.write("使用顯式中點法計算物體運動，並以解析解驗證數值結果。")
+font_candidates = [
+    "Microsoft JhengHei",
+    "Microsoft YaHei",
+    "Noto Sans CJK TC",
+    "Noto Sans CJK SC",
+    "Noto Sans TC",
+    "PingFang TC",
+    "Heiti TC",
+    "SimHei",
+    "Arial Unicode MS"
+]
 
+installed_fonts = {
+    font.name for font in fm.fontManager.ttflist
+}
 
-# 物理模型：dY/dt = A Y + B
+selected_font = next(
+    (font for font in font_candidates if font in installed_fonts),
+    None
+)
 
-def derivative(t, Y, g, k):
-    x, y, vx, vy = Y
-    return np.array([vx, vy, -k * vx, -g - k * vy], dtype=float)
+if selected_font is None:
+    font_paths = [
+        "C:/Windows/Fonts/msjh.ttc",
+        "C:/Windows/Fonts/msjhbd.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf"
+    ]
 
-
-def analytical_solution(times, v0, angle, y0, g, k):
-    times = np.asarray(times, dtype=float)
-    angle_rad = np.radians(angle)
-    vx0 = v0 * np.cos(angle_rad)
-    vy0 = v0 * np.sin(angle_rad)
-
-    if k > 0:
-        e = np.exp(-k * times)
-        x = vx0 * (1 - e) / k
-        y = y0 + (vy0 + g / k) * (1 - e) / k - g * times / k
-        vx = vx0 * e
-        vy = (vy0 + g / k) * e - g / k
-    else:
-        x = vx0 * times
-        y = y0 + vy0 * times - 0.5 * g * times**2
-        vx = np.full_like(times, vx0)
-        vy = vy0 - g * times
-
-    return np.column_stack((x, y, vx, vy))
-
-
-def apex_time(v0, angle, g, k):
-    vy0 = v0 * np.sin(np.radians(angle))
-
-    if vy0 <= 0:
-        return 0.0
-
-    if k == 0:
-        return vy0 / g
-
-    return np.log1p(k * vy0 / g) / k
-
-
-def find_analytic_end_time(v0, angle, y0, g, k, end_height):
-    t_peak = apex_time(v0, angle, g, k)
-    peak_y = analytical_solution(
-        [t_peak], v0, angle, y0, g, k
-    )[0, 1]
-
-    if end_height >= peak_y:
-        raise ValueError("終點高度必須低於物體最高點，才能形成下降段終點。")
-
-    if end_height < 0 and y0 < 0:
-        raise ValueError("目前模型要求初始高度與終點高度設定合理。")
-
-    low = t_peak
-    high = max(t_peak + 1.0, 1.0)
-
-    for _ in range(100):
-        y_high = analytical_solution(
-            [high], v0, angle, y0, g, k
-        )[0, 1]
-
-        if y_high <= end_height:
+    for font_path in font_paths:
+        if os.path.exists(font_path):
+            fm.fontManager.addfont(font_path)
+            selected_font = fm.FontProperties(
+                fname=font_path
+            ).get_name()
             break
 
-        high *= 2
-    else:
-        raise ValueError("無法在合理時間內找到解析解的終點時間。")
+if selected_font:
+    plt.rcParams["font.family"] = selected_font
 
-    for _ in range(100):
-        mid = 0.5 * (low + high)
-        y_mid = analytical_solution(
-            [mid], v0, angle, y0, g, k
-        )[0, 1]
-
-        if y_mid > end_height:
-            low = mid
-        else:
-            high = mid
-
-    return 0.5 * (low + high)
+plt.rcParams["axes.unicode_minus"] = False
 
 
-def midpoint_method(v0, angle, y0, g, k, h, t_max, end_height):
-    angle_rad = np.radians(angle)
+st.title("顯式中點法應用於影像平滑與模糊")
 
-    Y = np.array([
-        0.0,
-        y0,
-        v0 * np.cos(angle_rad),
-        v0 * np.sin(angle_rad)
-    ])
-
-    times = [0.0]
-    results = [Y.copy()]
-    t = 0.0
-
-    while t < t_max:
-        dt = min(h, t_max - t)
-
-        # 顯式中點法：K1、預測中點、K2，再更新狀態
-        K1 = derivative(t, Y, g, k)
-        Y_mid = Y + (dt / 2) * K1
-        K2 = derivative(t + dt / 2, Y_mid, g, k)
-
-        Y_next = Y + dt * K2
-        t_next = t + dt
-
-        if Y[1] > end_height and Y_next[1] <= end_height:
-            alpha = (Y[1] - end_height) / (Y[1] - Y_next[1])
-            Y_end = Y + alpha * (Y_next - Y)
-            t_end = t + alpha * dt
-            Y_end[1] = end_height
-
-            times.append(t_end)
-            results.append(Y_end.copy())
-
-            return np.array(times), np.array(results)
-
-        times.append(t_next)
-        results.append(Y_next.copy())
-
-        Y = Y_next
-        t = t_next
-
-    return np.array(times), np.array(results)
+st.caption(
+    "以熱擴散方程式建立影像平滑模型，"
+    "並使用二階 Runge–Kutta 顯式中點法進行時間迭代。"
+)
 
 
-def run_simulation(v0, angle, y0, g, k, h, t_max, end_height):
-    analytic_end = find_analytic_end_time(
-        v0, angle, y0, g, k, end_height
-    )
-
-    times, numerical = midpoint_method(
-        v0, angle, y0, g, k, h, t_max, end_height
-    )
-
-    exact = analytical_solution(
-        times, v0, angle, y0, g, k
-    )
-
-    position_error = np.hypot(
-        numerical[:, 0] - exact[:, 0],
-        numerical[:, 1] - exact[:, 1]
-    )
-
-    velocity_error = np.hypot(
-        numerical[:, 2] - exact[:, 2],
-        numerical[:, 3] - exact[:, 3]
-    )
-
-    x_error = np.abs(numerical[:, 0] - exact[:, 0])
-    y_error = np.abs(numerical[:, 1] - exact[:, 1])
-
-    reference_position = np.hypot(
-        exact[:, 0], exact[:, 1]
-    )
-
-    relative_error = np.where(
-        reference_position > 1e-10,
-        position_error / np.maximum(reference_position, 1e-10),
-        np.nan
-    )
-
-    return {
-        "times": times,
-        "numerical": numerical,
-        "exact": exact,
-        "position_error": position_error,
-        "velocity_error": velocity_error,
-        "x_error": x_error,
-        "y_error": y_error,
-        "relative_error": relative_error,
-        "analytic_end": analytic_end,
-    }
-
-
-def interpolate_states(source_times, states, target_times):
-    return np.column_stack([
-        np.interp(target_times, source_times, states[:, i])
-        for i in range(states.shape[1])
-    ])
-
-
-def plot_physics_diagram(v0, angle, y0, g, k, end_height, result):
-    times = result["times"]
-    numerical = result["numerical"]
-    t_end = times[-1]
-
-    t_peak = apex_time(v0, angle, g, k)
-
-    peak_state = analytical_solution(
-        [t_peak], v0, angle, y0, g, k
-    )[0]
-
-    fig, ax = plt.subplots(figsize=(11, 6))
-
-    ax.plot(
-        numerical[:, 0],
-        numerical[:, 1],
-        linewidth=2.2,
-        label="Midpoint Method"
-    )
-
-    ax.axhline(
-        end_height,
-        color="gray",
-        linestyle="--",
-        linewidth=1,
-        label="End Height"
-    )
-
-    ax.scatter([0], [y0], s=95, zorder=5, label="Initial Position")
-
-    vector_length = max(v0 * 0.32, 0.8)
-
-    vx0 = v0 * np.cos(np.radians(angle))
-    vy0 = v0 * np.sin(np.radians(angle))
-
-    origin = (0, y0)
-
-    ax.annotate(
-        "",
-        xy=(
-            vx0 / v0 * vector_length,
-            y0 + vy0 / v0 * vector_length
-        ),
-        xytext=origin,
-        arrowprops=dict(arrowstyle="->", linewidth=2.2)
-    )
-
-    ax.text(
-        vx0 / v0 * vector_length * 0.58,
-        y0 + vy0 / v0 * vector_length * 0.68,
-        r"$v_0$",
-        fontsize=13
-    )
-
-    ax.annotate(
-        "",
-        xy=(vector_length * np.cos(np.radians(angle)), y0),
-        xytext=origin,
-        arrowprops=dict(arrowstyle="->", linewidth=1.8)
-    )
-
-    ax.text(
-        vector_length * np.cos(np.radians(angle)) * 0.55,
-        y0 + 0.25,
-        r"$v_x$",
-        fontsize=12
-    )
-
-    ax.annotate(
-        "",
-        xy=(0, y0 + vector_length * np.sin(np.radians(angle))),
-        xytext=origin,
-        arrowprops=dict(arrowstyle="->", linewidth=1.8)
-    )
-
-    ax.text(
-        0.25,
-        y0 + vector_length * np.sin(np.radians(angle)) * 0.55,
-        r"$v_y$",
-        fontsize=12
-    )
-
-    arc_radius = max(vector_length * 0.28, 0.35)
-
-    ax.add_patch(
-        Arc(
-            origin,
-            2 * arc_radius,
-            2 * arc_radius,
-            theta1=0,
-            theta2=angle,
-            linewidth=1.4
-        )
-    )
-
-    ax.text(
-        arc_radius * 0.95,
-        y0 + arc_radius * 0.18,
-        r"$\theta$",
-        fontsize=12
-    )
-
-    gravity_length = max(
-        (np.max(numerical[:, 1]) - end_height) * 0.18,
-        0.8
-    )
-
-    ax.annotate(
-        "",
-        xy=(0, y0 - gravity_length),
-        xytext=origin,
-        arrowprops=dict(
-            arrowstyle="->",
-            linewidth=2,
-            color="tab:red"
-        )
-    )
-
-    ax.text(
-        0.25,
-        y0 - gravity_length * 0.55,
-        r"$g$",
-        color="tab:red",
-        fontsize=13
-    )
-
-    if k > 0:
-        drag_length = vector_length * 0.4
-        drag_x = -np.cos(np.radians(angle)) * drag_length
-        drag_y = -np.sin(np.radians(angle)) * drag_length
-
-        ax.annotate(
-            "",
-            xy=(drag_x, y0 + drag_y),
-            xytext=origin,
-            arrowprops=dict(
-                arrowstyle="->",
-                linewidth=2,
-                color="gold"
-            )
-        )
-
-        ax.text(
-            drag_x - 0.2,
-            y0 + drag_y,
-            "Air resistance",
-            color="goldenrod",
-            fontsize=10
-        )
-
-    x_max = max(np.max(numerical[:, 0]), 1.0)
-    y_max = max(np.max(numerical[:, 1]), y0 + 1.0)
-
-    ax.set_xlim(
-        min(-vector_length * 0.5, -1),
-        x_max * 1.12
-    )
-
-    ax.set_ylim(
-        min(end_height - gravity_length * 0.5,
-            y0 - gravity_length * 1.2),
-        y_max * 1.18
-    )
-
-    ax.set_xlabel("Horizontal Position x (m)")
-    ax.set_ylabel("Vertical Position y (m)")
-    ax.set_title("Projectile Motion: Physics Diagram")
-    ax.grid(True, alpha=0.3)
-    ax.legend(loc="best")
-    ax.set_aspect("auto")
-
-    fig.tight_layout()
-    return fig
-
-
-def show_model(g, k):
-    st.header("一、物理模型與數學原理")
+with st.expander("操作流程與數學模型", expanded=True):
 
     st.markdown(
-        "物體受到重力與線性空氣阻力作用，"
-        "阻力方向與速度方向相反。令阻力係數除以質量為 $k$。"
-    )
+        """
+1. 上傳圖片，系統會轉換成灰階影像。
+2. 設定雜訊強度、擴散係數、時間步長與總模擬時間。
+3. 系統以熱擴散方程式建立空間離散模型，再用顯式中點法逐步更新影像。
+4. 查看圖片比較、迭代資料、誤差指標與步長收斂分析。
 
-    st.latex(r"F_d=-bv,\qquad k=\frac{b}{m}")
-
-    st.markdown("狀態向量定義為：")
-
-    st.latex(
-        r"Y=\begin{bmatrix}x\\y\\v_x\\v_y\end{bmatrix}"
-    )
-
-    st.markdown("其一階微分方程與矩陣形式如下：")
-
-    st.latex(r"\frac{dY}{dt}=AY+B")
-
-    st.latex(
-        r"A=\begin{bmatrix}"
-        r"0&0&1&0\\"
-        r"0&0&0&1\\"
-        r"0&0&-k&0\\"
-        r"0&0&0&-k"
-        r"\end{bmatrix},\quad "
-        r"B=\begin{bmatrix}0\\0\\0\\-g\end{bmatrix}"
+        **熱擴散方程式**
+        """
     )
 
     st.latex(
-        r"\frac{dx}{dt}=v_x,\quad "
-        r"\frac{dy}{dt}=v_y,\quad "
-        r"\frac{dv_x}{dt}=-kv_x,\quad "
-        r"\frac{dv_y}{dt}=-g-kv_y"
+        r"\frac{\partial I}{\partial t}"
+        r"=\alpha\left("
+        r"\frac{\partial^2 I}{\partial x^2}"
+        r"+\frac{\partial^2 I}{\partial y^2}"
+        r"\right)"
     )
 
-    with st.expander("解析解公式", expanded=False):
-        st.markdown("當 $k>0$ 時：")
+    st.markdown("**空間離散後**")
 
-        st.latex(
-            r"x(t)=\frac{v_{x0}}{k}(1-e^{-kt})"
-        )
+    st.latex(
+        r"\frac{d\mathbf{I}}{dt}=F(\mathbf{I})"
+    )
 
-        st.latex(
-            r"y(t)=y_0+\frac{v_{y0}+g/k}{k}"
-            r"(1-e^{-kt})-\frac{gt}{k}"
-        )
+    st.markdown("**顯式中點法**")
 
-        st.latex(
-            r"v_x(t)=v_{x0}e^{-kt},\quad "
-            r"v_y(t)=(v_{y0}+g/k)e^{-kt}-g/k"
-        )
+    st.latex(r"k_1=F(\mathbf{I}_n)")
 
-        st.markdown("當 $k=0$（無空氣阻力）時：")
+    st.latex(
+        r"\mathbf{I}_{mid}"
+        r"=\mathbf{I}_n+\frac{h}{2}k_1"
+    )
 
-        st.latex(
-            r"x(t)=v_{x0}t,\quad "
-            r"y(t)=y_0+v_{y0}t-\frac{1}{2}gt^2"
-        )
+    st.latex(r"k_2=F(\mathbf{I}_{mid})")
 
-        st.latex(
-            r"v_x(t)=v_{x0},\quad v_y(t)=v_{y0}-gt"
-        )
-
-
-def show_midpoint_method():
-    st.header("二、顯式中點法")
+    st.latex(
+        r"\mathbf{I}_{n+1}"
+        r"=\mathbf{I}_n+hk_2"
+    )
 
     st.markdown(
-        "顯式中點法利用步長起點的斜率估計中點，"
-        "再以中點斜率更新下一步狀態。"
+        "其中，h 為時間步長，α 為擴散係數。"
     )
 
-    st.latex(r"K_1=f(t_n,Y_n)")
-    st.latex(r"Y_{mid}=Y_n+\frac{h}{2}K_1")
-    st.latex(r"K_2=f(t_n+\frac{h}{2},Y_{mid})")
-    st.latex(r"Y_{n+1}=Y_n+hK_2")
 
-    st.caption(
-        "此方法為二階 Runge–Kutta 方法，理論全域誤差階數為 O(h²)。"
+def load_grayscale(uploaded_file, max_side=384):
+
+    image = Image.open(uploaded_file).convert("L")
+
+    if max(image.size) > max_side:
+
+        scale = max_side / max(image.size)
+
+        new_size = (
+            max(2, int(image.width * scale)),
+            max(2, int(image.height * scale))
+        )
+
+        image = image.resize(
+            new_size,
+            Image.Resampling.LANCZOS
+        )
+
+    return np.asarray(
+        image,
+        dtype=np.float64
+    ) / 255.0
+
+
+# Laplacian 空間離散化
+
+def laplacian(image):
+
+    padded = np.pad(
+        image,
+        ((1, 1), (1, 1)),
+        mode="edge"
     )
 
-def build_iteration_table(v0, angle, y0, g, k, h, count=5):
-    Y = np.array([
-        0.0,
-        y0,
-        v0 * np.cos(np.radians(angle)),
-        v0 * np.sin(np.radians(angle))
-    ])
+    return (
+        padded[1:-1, 2:]
+        + padded[1:-1, :-2]
+        + padded[2:, 1:-1]
+        + padded[:-2, 1:-1]
+        - 4.0 * padded[1:-1, 1:-1]
+    )
 
-    t = 0.0
+
+def slope(image, alpha):
+
+    return alpha * laplacian(image)
+
+
+# 顯式中點法
+
+def midpoint_step(image, h, alpha):
+
+    k1 = slope(image, alpha)
+
+    midpoint = image + 0.5 * h * k1
+
+    k2 = slope(midpoint, alpha)
+
+    next_image = image + h * k2
+
+    return (
+        np.clip(next_image, 0.0, 1.0),
+        k1,
+        midpoint,
+        k2
+    )
+
+
+def run_solver(
+    initial,
+    alpha,
+    total_time,
+    steps,
+    keep_history=False
+):
+
+    h = total_time / steps
+
+    current = initial.copy()
+
     rows = []
+    snapshots = []
 
-    for n in range(count):
-        K1 = derivative(t, Y, g, k)
-        Y_mid = Y + h * K1 / 2
-        K2 = derivative(t + h / 2, Y_mid, g, k)
-        Y_next = Y + h * K2
+    for n in range(steps + 1):
 
-        rows.append({
-            "步數": n + 1,
-            "時間 (s)": t + h,
-            "中點 x (m)": Y_mid[0],
-            "中點 y (m)": Y_mid[1],
-            "更新後 x (m)": Y_next[0],
-            "更新後 y (m)": Y_next[1],
-            "更新後 vx (m/s)": Y_next[2],
-            "更新後 vy (m/s)": Y_next[3],
-        })
+        if (
+            n == 0
+            or n == steps
+            or n % max(1, steps // 20) == 0
+        ):
 
-        Y = Y_next
-        t += h
+            rows.append({
+                "迭代步數 n": n,
+                "時間 t": n * h,
+                "平均亮度": float(np.mean(current)),
+                "影像標準差": float(np.std(current)),
+                "相鄰輸出變化量": (
+                    0.0
+                    if n == 0
+                    else float(
+                        np.mean(
+                            np.abs(current - previous)
+                        )
+                    )
+                )
+            })
 
-    return pd.DataFrame(rows)
+            if keep_history:
+                snapshots.append(
+                    (n, current.copy())
+                )
+
+        if n < steps:
+
+            previous = current
+
+            current, _, _, _ = midpoint_step(
+                current,
+                h,
+                alpha
+            )
+
+    return (
+        current,
+        pd.DataFrame(rows),
+        h,
+        snapshots
+    )
 
 
-st.sidebar.header("模擬參數設定")
+def mse(reference, estimate):
 
-v0 = st.sidebar.number_input(
-    "初始速度 (m/s)",
-    min_value=0.1,
-    max_value=200.0,
-    value=30.0,
-    step=1.0
+    return float(
+        np.mean((reference - estimate) ** 2)
+    )
+
+
+def psnr(reference, estimate):
+
+    value = mse(reference, estimate)
+
+    if value == 0:
+        return float("inf")
+
+    return float(
+        10.0 * np.log10(1.0 / value)
+    )
+
+
+def convergence_study(
+    initial,
+    alpha,
+    total_time,
+    base_steps
+):
+
+    solutions = []
+
+    for multiplier in (1, 2, 4):
+
+        result, _, h, _ = run_solver(
+            initial,
+            alpha,
+            total_time,
+            base_steps * multiplier,
+            keep_history=False
+        )
+
+        solutions.append(
+            (multiplier, h, result)
+        )
+
+    coarse = solutions[0][2]
+    medium = solutions[1][2]
+    fine = solutions[2][2]
+
+    d1 = float(
+        np.linalg.norm(coarse - medium)
+    )
+
+    d2 = float(
+        np.linalg.norm(medium - fine)
+    )
+
+    if d1 > 0 and d2 > 0:
+
+        order = math.log(d1 / d2, 2)
+
+    else:
+
+        order = float("nan")
+
+    estimated_error = d2 / 3.0
+
+    table = pd.DataFrame([
+        {
+            "計算組別": "h",
+            "時間步長": solutions[0][1],
+            "迭代次數": base_steps,
+            "與最細步長結果的差異量":
+                float(np.linalg.norm(coarse - fine))
+        },
+        {
+            "計算組別": "h/2",
+            "時間步長": solutions[1][1],
+            "迭代次數": base_steps * 2,
+            "與最細步長結果的差異量": d2
+        },
+        {
+            "計算組別": "h/4",
+            "時間步長": solutions[2][1],
+            "迭代次數": base_steps * 4,
+            "與最細步長結果的差異量": 0.0
+        }
+    ])
+
+    return (
+        table,
+        order,
+        estimated_error,
+        solutions
+    )
+
+
+with st.sidebar:
+
+    st.header("模擬參數")
+
+    uploaded = st.file_uploader(
+        "上傳圖片",
+        type=["png", "jpg", "jpeg", "bmp"]
+    )
+
+    noise_sigma = st.slider(
+        "高斯雜訊標準差",
+        0.0, 0.20, 0.06, 0.01
+    )
+
+    seed = st.number_input(
+        "雜訊隨機種子",
+        min_value=0,
+        max_value=99999,
+        value=42,
+        step=1
+    )
+
+    alpha = st.slider(
+        "擴散係數 α",
+        0.05, 1.00, 0.20, 0.05
+    )
+
+    total_time = st.slider(
+        "總擴散時間 T",
+        0.10, 2.00, 0.80, 0.10
+    )
+
+    base_steps = st.slider(
+        "基準迭代次數 N",
+        4, 100, 20, 4
+    )
+
+    run_button = st.button(
+        "開始模擬",
+        type="primary",
+        use_container_width=True
+    )
+
+
+if uploaded is None:
+
+    st.info(
+        "請先從左側上傳一張圖片，再設定參數並開始模擬。"
+    )
+
+    st.stop()
+
+
+try:
+
+    original = load_grayscale(uploaded)
+
+except Exception as exc:
+
+    st.error(f"圖片讀取失敗：{exc}")
+
+    st.stop()
+
+
+rng = np.random.default_rng(int(seed))
+
+noise = rng.normal(
+    0.0,
+    noise_sigma,
+    original.shape
 )
 
-angle = st.sidebar.slider(
-    "發射角度 (度)",
-    min_value=0,
-    max_value=90,
-    value=45
+noisy = np.clip(
+    original + noise,
+    0.0,
+    1.0
 )
 
-y0 = st.sidebar.number_input(
-    "初始高度 (m)",
-    min_value=0.0,
-    max_value=500.0,
-    value=0.0,
-    step=1.0
+
+effective_h = total_time / base_steps
+
+st.sidebar.caption(
+    f"本次基準時間步長 h = {effective_h:.5f}"
 )
 
-end_height = st.sidebar.number_input(
-    "終點高度 (m)",
-    min_value=-100.0,
-    max_value=500.0,
-    value=0.0,
-    step=1.0
+st.sidebar.caption(
+    f"穩定性檢查：αh = {alpha * effective_h:.5f}，建議不超過 0.25。"
 )
 
-g = st.sidebar.number_input(
-    "重力加速度 (m/s²)",
-    min_value=0.1,
-    max_value=30.0,
-    value=9.81,
-    step=0.01
+if alpha * effective_h > 0.25:
+
+    st.warning(
+        "目前 αh 大於 0.25，可能不符合此二維五點差分模型的顯式中點法穩定步長限制。"
+        "請增加迭代次數 N 或降低擴散係數 α，再執行模擬。"
+    )
+
+    st.stop()
+
+
+if not run_button:
+
+    st.info(
+        "參數設定完成後，按下左側「開始模擬」即可執行。"
+    )
+
+    st.stop()
+
+
+with st.spinner(
+    "正在進行中點法迭代與收斂性分析..."
+):
+
+    processed, iteration_table, h, _ = run_solver(
+        noisy,
+        alpha,
+        total_time,
+        base_steps,
+        keep_history=True
+    )
+
+    (
+        convergence_table,
+        observed_order,
+        estimated_error,
+        convergence_solutions
+    ) = convergence_study(
+        noisy,
+        alpha,
+        total_time,
+        base_steps
+    )
+
+
+# 取得最後一次迭代的中點法計算資料
+
+previous_image, _, _, _ = run_solver(
+    noisy,
+    alpha,
+    total_time,
+    base_steps - 1,
+    keep_history=False
 )
 
-k = st.sidebar.number_input(
-    "空氣阻力係數 k (1/s)",
-    min_value=0.0,
-    max_value=5.0,
-    value=0.3,
-    step=0.05
+_, k1, midpoint_image, k2 = midpoint_step(
+    previous_image,
+    h,
+    alpha
 )
 
-h = st.sidebar.number_input(
-    "計算步長 h (s)",
-    min_value=0.001,
-    max_value=2.0,
-    value=0.4,
-    step=0.01,
-    format="%.3f"
-)
 
-t_max = st.sidebar.number_input(
-    "最大模擬時間 (s)",
-    min_value=0.1,
-    max_value=200.0,
-    value=30.0,
-    step=1.0
-)
-
-run = st.sidebar.button("開始模擬", type="primary")
-
-page_tabs = st.tabs([
-    "一、物理模型",
-    "二、顯式中點法",
-    "三、物理情境模擬",
-    "四、軌跡比較",
-    "五、速度與位置",
-    "六、誤差分析",
-    "七、收斂性分析",
-    "八、數值迭代",
-    "九、數值結果"
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    "一、圖片比較",
+    "二、數值計算與中點法原理",
+    "三、數值迭代結果",
+    "四、誤差分析",
+    "五、收斂性分析",
+    "六、結果下載"
 ])
 
-with page_tabs[0]:
-    show_model(g, k)
+with tab1:
 
-with page_tabs[1]:
-    show_midpoint_method()
+    st.subheader("一、圖片比較")
 
-if not run:
-    with page_tabs[2]:
-        st.subheader("網頁操作流程")
-        st.write("1. 在左側設定初始速度、發射角度及初始高度。")
-        st.write("2. 設定終點高度、重力加速度、空氣阻力係數與計算步長。")
-        st.write("3. 按下左側「開始模擬」，即可查看物理情境、運動軌跡及數值分析結果。")
+    c1, c2, c3 = st.columns(3)
 
-if run:
-    try:
-        result = run_simulation(
-            v0, angle, y0, g, k, h, t_max, end_height
+    with c1:
+
+        st.image(
+            original,
+            caption="原始灰階圖片",
+            clamp=True,
+            use_container_width=True
         )
 
-        times = result["times"]
-        numerical = result["numerical"]
-        exact = result["exact"]
+    with c2:
 
-        position_error = result["position_error"]
-        velocity_error = result["velocity_error"]
-        analytic_end = result["analytic_end"]
+        st.image(
+            noisy,
+            caption="加入高斯雜訊後",
+            clamp=True,
+            use_container_width=True
+        )
 
-        with page_tabs[2]:
-            if numerical[-1, 1] > end_height:
-                st.warning(
-                    "目前最大模擬時間不足以抵達設定終點，請增加最大模擬時間。"
-                )
+    with c3:
 
-            st.header("三、物理情境與運動模擬")
+        st.image(
+            processed,
+            caption="中點法平滑結果",
+            clamp=True,
+            use_container_width=True
+        )
 
-            fig0 = plot_physics_diagram(
-                v0, angle, y0, g, k, end_height, result
+
+with tab2:
+
+    st.subheader("二、數值計算與中點法原理")
+
+    st.markdown(
+        f"""
+        本次使用 **α = {alpha:.3f}、h = {h:.5f}、
+        總時間 T = {total_time:.3f}、迭代次數 N = {base_steps}**。
+        """
+    )
+
+    st.write(
+        "對每一個像素位置，先利用周圍四個相鄰像素計算離散 Laplacian，"
+        "再依序計算 k₁、中點預測值與 k₂，最後更新影像。"
+    )
+
+    with st.expander(
+        "查看一次中點法迭代的數值內容"
+    ):
+
+        st.latex(r"k_1=F(I_n)")
+
+        st.write(
+            f"k₁ 平均值：{np.mean(k1):.8f}；"
+            f"k₁ 標準差：{np.std(k1):.8f}"
+        )
+
+        st.latex(
+            r"I_{mid}=I_n+\frac{h}{2}k_1"
+        )
+
+        st.write(
+            f"中點預測影像平均亮度："
+            f"{np.mean(midpoint_image):.8f}"
+        )
+
+        st.latex(r"k_2=F(I_{mid})")
+
+        st.write(
+            f"k₂ 平均值：{np.mean(k2):.8f}；"
+            f"k₂ 標準差：{np.std(k2):.8f}"
+        )
+
+        st.latex(
+            r"I_{n+1}=I_n+hk_2"
+        )
+
+        st.caption(
+            "以上顯示最後一次迭代前的斜率與中點預測資料；"
+            "影像更新時會將像素值限制在 [0, 1]。"
+        )
+
+
+with tab3:
+
+    st.subheader("三、數值迭代結果")
+
+    st.dataframe(
+        iteration_table,
+        use_container_width=True,
+        hide_index=True
+    )
+
+    fig, ax = plt.subplots()
+
+    ax.plot(
+        iteration_table["時間 t"],
+        iteration_table["平均亮度"],
+        marker="o",
+        label="平均亮度"
+    )
+
+    ax.set_xlabel("擴散時間")
+    ax.set_ylabel("平均亮度")
+    ax.set_title("平均亮度隨擴散時間變化")
+
+    ax.grid(True, alpha=0.3)
+
+    ax.legend()
+
+    st.pyplot(fig)
+
+    plt.close(fig)
+
+
+with tab4:
+
+    st.subheader("四、誤差分析")
+
+    mse_noisy = mse(
+        original,
+        noisy
+    )
+
+    mse_processed = mse(
+        original,
+        processed
+    )
+
+    psnr_noisy = psnr(
+        original,
+        noisy
+    )
+
+    psnr_processed = psnr(
+        original,
+        processed
+    )
+
+    m1, m2, m3, m4 = st.columns(4)
+
+    m1.metric(
+        "雜訊影像 MSE",
+        f"{mse_noisy:.6f}"
+    )
+
+    m2.metric(
+        "平滑影像 MSE",
+        f"{mse_processed:.6f}"
+    )
+
+    m3.metric(
+        "雜訊影像 PSNR",
+        f"{psnr_noisy:.2f} dB"
+    )
+
+    m4.metric(
+        "平滑影像 PSNR",
+        f"{psnr_processed:.2f} dB"
+    )
+
+    st.caption(
+        "此處以尚未加雜訊的原始圖片作為參考影像，因此可計算 MSE 與 PSNR。"
+        "平滑後不一定在所有圖片與參數下都會改善指標；"
+        "過度平滑也可能造成細節流失。"
+    )
+
+
+with tab5:
+
+    st.subheader("五、收斂性分析")
+
+    st.dataframe(
+        convergence_table,
+        use_container_width=True,
+        hide_index=True
+    )
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+
+        st.metric(
+            "觀察到的收斂階數 p",
+            (
+                f"{observed_order:.4f}"
+                if np.isfinite(observed_order)
+                else "無法估計"
             )
-
-            st.pyplot(fig0)
-            plt.close(fig0)
-
-            st.caption(
-                "初速度、水平與垂直速度分量均由初始位置出發；"
-                "空氣阻力方向與物體瞬時速度相反。"
-            )
-
-            st.subheader("模擬結果摘要")
-
-            c1, c2, c3, c4 = st.columns(4)
-
-            c1.metric("中點法飛行時間", f"{times[-1]:.4f} s")
-            c2.metric("解析解終點時間", f"{analytic_end:.4f} s")
-            c3.metric("最高高度", f"{np.max(numerical[:, 1]):.4f} m")
-            c4.metric("最大位置誤差", f"{np.max(position_error):.6f} m")
-
-        with page_tabs[3]:
-            st.header("四、物體運動軌跡比較")
-
-            dense_times = np.linspace(0, analytic_end, 1000)
-
-            dense_exact = analytical_solution(
-                dense_times, v0, angle, y0, g, k
-            )
-
-            fig1, ax1 = plt.subplots(figsize=(9, 5))
-
-            ax1.plot(
-                numerical[:, 0],
-                numerical[:, 1],
-                "o-",
-                markersize=3,
-                label="Midpoint Method"
-            )
-
-            ax1.plot(
-                dense_exact[:, 0],
-                dense_exact[:, 1],
-                "--",
-                linewidth=2,
-                label="Analytical Solution"
-            )
-
-            ax1.axhline(
-                end_height,
-                color="gray",
-                linestyle=":",
-                linewidth=1,
-                label="End Height"
-            )
-
-            ax1.set_xlabel("Horizontal Position x (m)")
-            ax1.set_ylabel("Vertical Position y (m)")
-            ax1.set_title("Trajectory Comparison")
-            ax1.legend()
-            ax1.grid(True, alpha=0.3)
-
-            st.pyplot(fig1)
-            plt.close(fig1)
-
-        with page_tabs[4]:
-            st.header("五、速度與位置隨時間變化")
-
-            sub_tab_v, sub_tab_x, sub_tab_y = st.tabs([
-                "v-t 圖",
-                "x-t 圖",
-                "y-t 圖"
-            ])
-
-            with sub_tab_v:
-                fig, ax = plt.subplots(figsize=(9, 4.5))
-
-                ax.plot(
-                    times,
-                    numerical[:, 2],
-                    "o-",
-                    markersize=3,
-                    label="Numerical vx"
-                )
-
-                ax.plot(
-                    times,
-                    numerical[:, 3],
-                    "o-",
-                    markersize=3,
-                    label="Numerical vy"
-                )
-
-                ax.plot(
-                    dense_times,
-                    dense_exact[:, 2],
-                    "--",
-                    label="Analytical vx"
-                )
-
-                ax.plot(
-                    dense_times,
-                    dense_exact[:, 3],
-                    "--",
-                    label="Analytical vy"
-                )
-
-                ax.set_xlabel("Time (s)")
-                ax.set_ylabel("Velocity (m/s)")
-                ax.set_title("Velocity vs Time")
-                ax.legend()
-                ax.grid(True, alpha=0.3)
-
-                st.pyplot(fig)
-                plt.close(fig)
-
-            with sub_tab_x:
-                fig, ax = plt.subplots(figsize=(9, 4.5))
-
-                ax.plot(
-                    times,
-                    numerical[:, 0],
-                    "o-",
-                    markersize=3,
-                    label="Midpoint Method"
-                )
-
-                ax.plot(
-                    dense_times,
-                    dense_exact[:, 0],
-                    "--",
-                    label="Analytical Solution"
-                )
-
-                ax.set_xlabel("Time (s)")
-                ax.set_ylabel("Horizontal Position x (m)")
-                ax.set_title("Horizontal Position vs Time")
-                ax.legend()
-                ax.grid(True, alpha=0.3)
-
-                st.pyplot(fig)
-                plt.close(fig)
-
-            with sub_tab_y:
-                fig, ax = plt.subplots(figsize=(9, 4.5))
-
-                ax.plot(
-                    times,
-                    numerical[:, 1],
-                    "o-",
-                    markersize=3,
-                    label="Midpoint Method"
-                )
-
-                ax.plot(
-                    dense_times,
-                    dense_exact[:, 1],
-                    "--",
-                    label="Analytical Solution"
-                )
-
-                ax.axhline(
-                    end_height,
-                    color="gray",
-                    linestyle=":",
-                    label="End Height"
-                )
-
-                ax.set_xlabel("Time (s)")
-                ax.set_ylabel("Vertical Position y (m)")
-                ax.set_title("Vertical Position vs Time")
-                ax.legend()
-                ax.grid(True, alpha=0.3)
-
-                st.pyplot(fig)
-                plt.close(fig)
-
-        with page_tabs[5]:
-            st.header("六、誤差指標與分析")
-
-            mae = np.mean(position_error)
-            rmse = np.sqrt(np.mean(position_error**2))
-            max_error = np.max(position_error)
-
-            valid_relative = result["relative_error"][
-                np.isfinite(result["relative_error"])
-            ]
-
-            mean_relative = (
-                np.mean(valid_relative) * 100
-                if len(valid_relative)
-                else np.nan
-            )
-
-            max_relative = (
-                np.max(valid_relative) * 100
-                if len(valid_relative)
-                else np.nan
-            )
-
-            e1, e2, e3, e4 = st.columns(4)
-
-            e1.metric("最大位置誤差", f"{max_error:.6e} m")
-            e2.metric("MAE", f"{mae:.6e} m")
-            e3.metric("RMSE", f"{rmse:.6e} m")
-
-            e4.metric(
-                "平均相對誤差",
-                f"{mean_relative:.6f}%"
-                if np.isfinite(mean_relative)
-                else "無法計算"
-            )
-
-            st.caption(
-                f"最大相對誤差：{max_relative:.6f}%"
-                if np.isfinite(max_relative)
-                else "最大相對誤差：無法計算"
-            )
-
-            fig2, ax2 = plt.subplots(figsize=(9, 4.5))
-
-            ax2.plot(
-                times,
-                position_error,
-                "o-",
-                markersize=3,
-                label="Position Error"
-            )
-
-            ax2.plot(
-                times,
-                result["x_error"],
-                "--",
-                label="X Error"
-            )
-
-            ax2.plot(
-                times,
-                result["y_error"],
-                "--",
-                label="Y Error"
-            )
-
-            ax2.set_xlabel("Time (s)")
-            ax2.set_ylabel("Absolute Error (m)")
-            ax2.set_title("Position Error vs Time")
-            ax2.legend()
-            ax2.grid(True, alpha=0.3)
-
-            st.pyplot(fig2)
-            plt.close(fig2)
-
-            fig3, ax3 = plt.subplots(figsize=(9, 4.5))
-
-            ax3.plot(
-                times,
-                velocity_error,
-                "o-",
-                markersize=3,
-                label="Velocity Error"
-            )
-
-            ax3.set_xlabel("Time (s)")
-            ax3.set_ylabel("Velocity Error (m/s)")
-            ax3.set_title("Velocity Error vs Time")
-            ax3.legend()
-            ax3.grid(True, alpha=0.3)
-
-            st.pyplot(fig3)
-            plt.close(fig3)
-
-        with page_tabs[6]:
-            st.header("七、收斂性分析")
-
-            step_sizes = [h, h / 2, h / 4, h / 8]
-            convergence_errors = []
-
-            comparison_end = analytic_end * 0.9
-            common_times = np.linspace(0, comparison_end, 1001)
-
-            exact_common = analytical_solution(
-                common_times, v0, angle, y0, g, k
-            )
-
-            for step in step_sizes:
-                t_step, y_step = midpoint_method(
-                    v0,
-                    angle,
-                    y0,
-                    g,
-                    k,
-                    step,
-                    max(t_max, analytic_end * 1.2),
-                    end_height
-                )
-
-                numerical_common = interpolate_states(
-                    t_step, y_step, common_times
-                )
-
-                errors = np.hypot(
-                    numerical_common[:, 0] - exact_common[:, 0],
-                    numerical_common[:, 1] - exact_common[:, 1]
-                )
-
-                convergence_errors.append(np.max(errors))
-
-            convergence_errors = np.asarray(convergence_errors)
-
-            orders = [np.nan]
-
-            for i in range(len(convergence_errors) - 1):
-                if (
-                    convergence_errors[i] > 0
-                    and convergence_errors[i + 1] > 0
-                ):
-                    orders.append(
-                        np.log(
-                            convergence_errors[i] /
-                            convergence_errors[i + 1]
-                        ) / np.log(2)
-                    )
-                else:
-                    orders.append(np.nan)
-
-            fig4, ax4 = plt.subplots(figsize=(9, 4.5))
-
-            ax4.plot(
-                step_sizes,
-                convergence_errors,
-                "o-",
-                linewidth=2,
-                markersize=7
-            )
-
-            ax4.set_xscale("log")
-            ax4.set_yscale("log")
-            ax4.invert_xaxis()
-            ax4.set_xlabel("Step Size h (s)")
-            ax4.set_ylabel("Maximum Position Error (m)")
-            ax4.set_title("Step Size vs Maximum Position Error")
-            ax4.grid(True, which="both", alpha=0.3)
-
-            st.pyplot(fig4)
-            plt.close(fig4)
-
-            convergence_table = pd.DataFrame({
-                "步長 h (s)": step_sizes,
-                "最大位置誤差 (m)": convergence_errors,
-                "實驗收斂階數 p": orders,
-            })
-
-            st.dataframe(
-                convergence_table.style.format({
-                    "步長 h (s)": "{:.6f}",
-                    "最大位置誤差 (m)": "{:.8e}",
-                    "實驗收斂階數 p": "{:.4f}",
-                }),
-                use_container_width=True
-            )
-
-            st.markdown(
-                "理論上顯式中點法為二階方法，當步長減半時，"
-                "誤差通常約縮小為原來的四分之一，"
-                "收斂階數 $p$ 接近 2。"
-            )
-
-        with page_tabs[7]:
-            st.header("八、數值迭代過程")
-
-            st.dataframe(
-                build_iteration_table(v0, angle, y0, g, k, h),
-                use_container_width=True,
-                hide_index=True
-            )
-
-        with page_tabs[8]:
-            st.header("九、數值結果資料")
-
-            result_table = pd.DataFrame({
-                "時間 (s)": times,
-                "中點法 X (m)": numerical[:, 0],
-                "中點法 Y (m)": numerical[:, 1],
-                "中點法 Vx (m/s)": numerical[:, 2],
-                "中點法 Vy (m/s)": numerical[:, 3],
-                "解析解 X (m)": exact[:, 0],
-                "解析解 Y (m)": exact[:, 1],
-                "解析解 Vx (m/s)": exact[:, 2],
-                "解析解 Vy (m/s)": exact[:, 3],
-                "位置誤差 (m)": position_error,
-                "速度誤差 (m/s)": velocity_error,
-                "相對位置誤差 (%)": result["relative_error"] * 100,
-            })
-
-            st.dataframe(
-                result_table.style.format("{:.6f}"),
-                use_container_width=True,
-                height=420
-            )
-
-            csv = result_table.to_csv(index=False).encode("utf-8-sig")
-
-            st.download_button(
-                "下載數值結果 CSV",
-                data=csv,
-                file_name="midpoint_simulation_results.csv",
-                mime="text/csv"
-            )
-
-    except ValueError as error:
-        st.error(str(error))
+        )
+
+    with col2:
+
+        st.metric(
+            "最細步長 Richardson 誤差估計",
+            f"{estimated_error:.6e}"
+        )
+
+
+    fig, ax = plt.subplots(figsize=(7, 4.2))
+
+    h_coarse = total_time / base_steps
+    h_medium = total_time / (base_steps * 2)
+
+    diff_coarse_medium = float(
+        np.linalg.norm(
+            convergence_solutions[0][2] -
+            convergence_solutions[1][2]
+        )
+    )
+    diff_medium_fine = float(
+        np.linalg.norm(
+            convergence_solutions[1][2] -
+            convergence_solutions[2][2]
+        )
+    )
+
+    # 依步長由小到大排列（h/2 -> h），避免兩點對數刻度壓縮與次刻度重疊
+    x_pos = [0, 1]
+    y_vals = [diff_medium_fine, diff_coarse_medium]
+    x_labels = [
+        f"h/2\n({h_medium:.4f})",
+        f"h\n({h_coarse:.4f})"
+    ]
+
+    ax.plot(
+        x_pos,
+        y_vals,
+        marker="o",
+        markersize=8,
+        linewidth=2.2,
+        color="#1f77b4",
+        label="相鄰步長數值解差異"
+    )
+
+    for x_i, y_i in zip(x_pos, y_vals):
+        ax.annotate(
+            f"{y_i:.3e}",
+            xy=(x_i, y_i),
+            xytext=(0, 10),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=9
+        )
+
+    ax.set_xticks(x_pos)
+    ax.set_xticklabels(x_labels)
+    ax.set_xlim(-0.35, 1.35)
+
+    if max(y_vals) > 0:
+        ax.set_ylim(0, max(y_vals) * 1.28)
+
+    ax.yaxis.set_major_formatter(
+        ticker.ScalarFormatter(useMathText=True)
+    )
+    ax.ticklabel_format(axis="y", style="sci", scilimits=(-2, 2))
+
+    ax.set_xlabel("時間步長組別")
+    ax.set_ylabel("相鄰步長數值解差異 (L2 範數)")
+    ax.set_title("時間步長與數值解收斂關係")
+
+    ax.grid(
+        True,
+        axis="y",
+        linestyle="--",
+        alpha=0.4
+    )
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+
+    ax.legend(loc="upper left")
+    fig.tight_layout()
+
+    st.pyplot(fig)
+
+    plt.close(fig)
+
+
+    st.markdown(
+        """
+        **判讀方式：**
+
+        若步長逐漸縮小時，數值解之間的差異也逐漸下降，
+        代表計算結果呈現收斂趨勢。
+
+        顯式中點法是二階時間積分方法；
+        在穩定且解足夠平滑的條件下，
+        誤差理論上具有二階收斂特性。
+
+        本頁的收斂階數是以三組離散解的差異估算，
+        實際數值可能受到空間離散誤差、邊界處理與浮點運算影響。
+        """
+    )
+
+
+with tab6:
+
+    st.subheader("六、結果下載")
+
+    buffer = io.BytesIO()
+
+    Image.fromarray(
+        np.uint8(
+            np.clip(processed, 0, 1) * 255
+        )
+    ).save(
+        buffer,
+        format="PNG"
+    )
+
+    st.download_button(
+        "下載平滑後圖片",
+        data=buffer.getvalue(),
+        file_name="midpoint_smoothed.png",
+        mime="image/png"
+    )
+
+    csv_data = iteration_table.to_csv(
+        index=False
+    ).encode("utf-8-sig")
+
+    st.download_button(
+        "下載迭代資料 CSV",
+        data=csv_data,
+        file_name="iteration_results.csv",
+        mime="text/csv"
+    )
