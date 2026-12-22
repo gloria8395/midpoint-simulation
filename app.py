@@ -118,9 +118,13 @@ def midpoint_method(v0, angle, y0, g, k, h, t_max, end_height):
 
         if Y[1] > end_height and Y_next[1] <= end_height:
             alpha = (Y[1] - end_height) / (Y[1] - Y_next[1])
-            Y_end = Y + alpha * (Y_next - Y)
-            t_end = t + alpha * dt
-            Y_end[1] = end_height
+            dt_end = alpha * dt
+
+            # 使用顯式中點法精確推進至終點時間 dt_end
+            Y_mid_end = Y + (dt_end / 2) * K1
+            K2_end = derivative(t + dt_end / 2, Y_mid_end, g, k)
+            Y_end = Y + dt_end * K2_end
+            t_end = t + dt_end
 
             times.append(t_end)
             results.append(Y_end.copy())
@@ -318,6 +322,9 @@ def plot_physics_diagram(v0, angle, y0, g, k, end_height, result):
         fontsize=13
     )
 
+    drag_x = 0.0
+    drag_y = 0.0
+
     if k > 0:
         drag_length = vector_length * 0.4
         drag_x = -np.cos(np.radians(angle)) * drag_length
@@ -335,26 +342,27 @@ def plot_physics_diagram(v0, angle, y0, g, k, end_height, result):
         )
 
         ax.text(
-            drag_x - 0.2,
-            y0 + drag_y,
+            drag_x,
+            y0 + drag_y - max(gravity_length * 0.15, 0.2),
             "Air resistance",
             color="goldenrod",
-            fontsize=10
+            fontsize=10,
+            ha="right",
+            va="top"
         )
 
     x_max = max(np.max(numerical[:, 0]), 1.0)
     y_max = max(np.max(numerical[:, 1]), y0 + 1.0)
 
-    ax.set_xlim(
-        min(-vector_length * 0.5, -1),
-        x_max * 1.12
-    )
+    x_min = min(-vector_length * 0.5, -1.0)
+    y_min = min(end_height - gravity_length * 0.5, y0 - gravity_length * 1.2)
 
-    ax.set_ylim(
-        min(end_height - gravity_length * 0.5,
-            y0 - gravity_length * 1.2),
-        y_max * 1.18
-    )
+    if k > 0:
+        x_min = min(x_min, drag_x - vector_length * 0.35)
+        y_min = min(y_min, y0 + drag_y - gravity_length * 0.4)
+
+    ax.set_xlim(x_min, x_max * 1.12)
+    ax.set_ylim(y_min, y_max * 1.18)
 
     ax.set_xlabel("Horizontal Position x (m)")
     ax.set_ylabel("Vertical Position y (m)")
@@ -618,7 +626,7 @@ if run:
             c1.metric("中點法飛行時間", f"{times[-1]:.4f} s")
             c2.metric("解析解終點時間", f"{analytic_end:.4f} s")
             c3.metric("最高高度", f"{np.max(numerical[:, 1]):.4f} m")
-            c4.metric("最大位置誤差", f"{np.max(position_error):.6f} m")
+            c4.metric("最大位置誤差", f"{np.max(position_error):.6e} m")
 
         with page_tabs[3]:
             st.header("四、物體運動軌跡比較")
