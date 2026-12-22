@@ -129,7 +129,7 @@ def midpoint_method(v0, angle, y0, g, k, h, t_max, end_height):
             times.append(t_end)
             results.append(Y_end.copy())
 
-            return np.array(times), np.array(results)
+            return np.array(times), np.array(results), True
 
         times.append(t_next)
         results.append(Y_next.copy())
@@ -137,7 +137,7 @@ def midpoint_method(v0, angle, y0, g, k, h, t_max, end_height):
         Y = Y_next
         t = t_next
 
-    return np.array(times), np.array(results)
+    return np.array(times), np.array(results), False
 
 
 def run_simulation(v0, angle, y0, g, k, h, t_max, end_height):
@@ -145,7 +145,7 @@ def run_simulation(v0, angle, y0, g, k, h, t_max, end_height):
         v0, angle, y0, g, k, end_height
     )
 
-    times, numerical = midpoint_method(
+    times, numerical, reached_end = midpoint_method(
         v0, angle, y0, g, k, h, t_max, end_height
     )
 
@@ -186,6 +186,7 @@ def run_simulation(v0, angle, y0, g, k, h, t_max, end_height):
         "y_error": y_error,
         "relative_error": relative_error,
         "analytic_end": analytic_end,
+        "reached_end": reached_end,
     }
 
 
@@ -458,6 +459,7 @@ def show_midpoint_method():
         "此方法為二階 Runge–Kutta 方法，理論全域誤差階數為 O(h²)。"
     )
 
+
 def build_iteration_table(v0, angle, y0, g, k, h, count=5):
     Y = np.array([
         0.0,
@@ -600,7 +602,7 @@ if run:
         analytic_end = result["analytic_end"]
 
         with page_tabs[2]:
-            if numerical[-1, 1] > end_height:
+            if not result["reached_end"]:
                 st.warning(
                     "目前最大模擬時間不足以抵達設定終點，請增加最大模擬時間。"
                 )
@@ -892,7 +894,7 @@ if run:
             )
 
             for step in step_sizes:
-                t_step, y_step = midpoint_method(
+                t_step, y_step, _ = midpoint_method(
                     v0,
                     angle,
                     y0,
